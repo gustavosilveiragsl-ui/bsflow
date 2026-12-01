@@ -3,6 +3,17 @@
    Frente 1 — Administração do dono do sistema
    Barbearias e salões clientes, planos, mensalidades, cobrança, bloqueio.
    ============================================================ */
+// prospecção: cidades onde há apoio físico (decisão do usuário 01/12/2026) e tipos de estabelecimento
+const PR_REGIOES = [
+  { uf: 'SP', cidades: ['Embu das Artes', 'Taboão da Serra', 'Itapecerica da Serra'] },
+  { uf: 'RJ', cidades: ['Rio das Ostras', 'Macaé', 'Cabo Frio'] }
+];
+const PR_TIPOS = { barbearia: 'Barbearias', salao: 'Salões', estetica: 'Estéticas' };
+const PR_ETAPAS = {
+  novo: ['Novo', 'neutro'], enviado: ['Mensagem enviada', 'info'], respondeu: ['Respondeu', 'info'], interessado: ['Interessado', 'ok'],
+  teste: ['Em teste', 'ok'], cliente: ['Cliente', 'ok'], sem_interesse: ['Sem interesse', 'neutro'], descadastrado: ['Não quer receber', 'ruim']
+};
+
 const Admin = {
   app: null, aba: 'geral', aberto: null, // aberto = barbearia com a ficha aberta
   f: { busca: '', sit: 'todas', mes: null, cob: 'todas' },
@@ -22,13 +33,17 @@ const Admin = {
     document.body.className = 'tela-admin';
     document.title = `Administração · ${APP.nome}`;
     if (!this.logado()) return this.login();
-    const abas = ['geral', 'barbearias', 'cobrancas', 'planos', 'ajustes'];
+    const abas = ['geral', 'barbearias', 'cobrancas', 'planos', 'prospeccao', 'ajustes'];
     this.aba = abas.includes(sub[0]) ? sub[0] : 'geral';
     this.f.mes ||= Datas.mes(Datas.hoje());
     Store.ouvinte = () => this.depois();
     this.pintar();
     app.onclick = e => this.clique(e);
-    app.oninput = e => { if (e.target.id === 'busca-bb') { this.f.busca = e.target.value; $('#lista-bb').innerHTML = this.linhasBB(); } };
+    app.oninput = e => {
+      if (e.target.id === 'busca-bb') { this.f.busca = e.target.value; $('#lista-bb').innerHTML = this.linhasBB(); }
+      if (e.target.id === 'busca-pr') { this.f.pbusca = e.target.value; $('#lista-pr').innerHTML = this.linhasPR(); }
+      if (e.target.dataset.etapa) this.mudarEtapa(e.target.dataset.etapa, e.target.value).catch(UI.erro);
+    };
     app.onsubmit = e => { if (e.target.id === 'f-ajustes') { e.preventDefault(); this.salvarAjustes(e.target).catch(UI.erro); } };
   },
 
@@ -38,6 +53,7 @@ const Admin = {
       { id: 'barbearias', rotulo: 'Clientes', icone: 'loja', href: '#/admin/barbearias' },
       { id: 'cobrancas', rotulo: 'Cobranças', icone: 'recibo', href: '#/admin/cobrancas' },
       { id: 'planos', rotulo: 'Planos', icone: 'coroa', href: '#/admin/planos' },
+      { id: 'prospeccao', rotulo: 'Prospecção', icone: 'busca', href: '#/admin/prospeccao' },
       { id: 'ajustes', rotulo: 'Ajustes', icone: 'ajustes', href: '#/admin/ajustes' }
     ];
     const marca = `<a class="marca" href="#/admin"><span class="marca-icone">${ic('tesoura')}</span><span class="marca-txt"><b>${APP.nome}</b><small>Administração</small></span></a>`;
@@ -317,6 +333,95 @@ const Admin = {
   },
 
   /* ---------------- ficha da barbearia ---------------- */
+  /* ---------------- prospecção ---------------- */
+  v_prospeccao() {
+    if (!this.oficial()) return `<div class="topo"><div><h1>Prospecção</h1></div></div><div class="card">${UI.vazio('busca', 'Só na versão oficial', 'A busca no Google Maps usa o servidor do BSFlow.')}</div>`;
+    if (!this.pros) {
+      if (!this._carregandoPR) {
+        this._carregandoPR = true;
+        Nuvem.funcao('prospeccao', { acao: 'listar' })
+          .then(r => { this.pros = r.prospectos; }).catch(e => { this.pros = []; UI.erro(e); })
+          .finally(() => { this._carregandoPR = false; if (this.aba === 'prospeccao') this.pintar(); });
+      }
+      return `<div class="topo"><div><h1>Prospecção</h1><p class="sub">Carregando…</p></div></div>`;
+    }
+    const todos = this.pros, conta = f => todos.filter(f).length;
+    this.f.pcid ||= 'todas'; this.f.pet ||= 'todas';
+    const cidadeBtns = PR_REGIOES.map(r => r.cidades.map(c => {
+      const n = conta(p => p.cidade === c);
+      return `<div class="pr-cidade"><div><b>${esc(c)} · ${r.uf}</b><small>${n ? `${n} ${n === 1 ? 'achado' : 'achados'} · ${conta(p => p.cidade === c && p.celular)} com celular` : 'ainda não buscado'}</small></div>
+        <div class="acoes">${Object.entries(PR_TIPOS).map(([t, rot]) => `<button class="btn peq" data-a="pr-buscar" data-uf="${r.uf}" data-cidade="${esc(c)}" data-tipo="${t}">${rot}</button>`).join('')}
+        <button class="btn peq pri" data-a="pr-buscar-cidade" data-uf="${r.uf}" data-cidade="${esc(c)}">${ic('busca')}<span>Os três</span></button></div></div>`;
+    }).join('')).join('');
+    const cidades = ['todas', ...PR_REGIOES.flatMap(r => r.cidades)];
+    const etapas = ['todas', ...Object.keys(PR_ETAPAS)];
+    return `<div class="topo"><div><h1>Prospecção</h1><p class="sub">Barbearias, salões e estéticas achados no Google Maps</p></div>
+        <div class="topo-acoes"><button class="btn" data-a="pr-atualizar">${ic('atualizar')} Atualizar</button><button class="btn" data-a="pr-planilha">${ic('baixar')} Planilha</button></div></div>
+      <div class="kpis">
+        ${this.kpi('Achados', todos.length, `${conta(p => p.celular)} com celular`, 'busca')}
+        ${this.kpi('Mensagem enviada', conta(p => p.etapa !== 'novo'), '', 'mensagem')}
+        ${this.kpi('Interessados', `<span class="tom-ok">${conta(p => p.etapa === 'interessado')}</span>`, `${conta(p => p.etapa === 'respondeu')} responderam`, 'estrela')}
+        ${this.kpi('Viraram clientes', conta(p => p.etapa === 'teste' || p.etapa === 'cliente'), `${conta(p => p.etapa === 'teste')} em teste`, 'check')}
+      </div>
+      <div class="card"><div class="card-cab"><div><h3>Buscar no Google Maps</h3><p>Cada busca traz até 60 lugares. Buscar de novo só atualiza os dados; a etapa de cada um não muda.</p></div><button class="btn peq pri" data-a="pr-buscar-tudo">${ic('busca')}<span>Buscar as 6 cidades</span></button></div>${cidadeBtns}</div>
+      <div class="barra-filtros">
+        <label class="busca campo"><span class="sr">Buscar</span>${ic('busca')}<input id="busca-pr" type="search" placeholder="Buscar por nome, bairro ou telefone" value="${esc(this.f.pbusca || '')}"></label>
+        <div class="fichas">${cidades.map(c => `<button class="ficha ${this.f.pcid === c ? 'on' : ''}" data-a="pr-cidade" data-v="${esc(c)}">${c === 'todas' ? 'Todas as cidades' : esc(c)} <span class="cont">${c === 'todas' ? todos.length : conta(p => p.cidade === c)}</span></button>`).join('')}</div>
+        <div class="fichas">${etapas.map(e => `<button class="ficha ${this.f.pet === e ? 'on' : ''}" data-a="pr-etapa" data-v="${e}">${e === 'todas' ? 'Todas as etapas' : PR_ETAPAS[e][0]} <span class="cont">${e === 'todas' ? todos.length : conta(p => p.etapa === e)}</span></button>`).join('')}
+          <button class="ficha ${this.f.pcel ? 'on' : ''}" data-a="pr-celular">${ic('telefone')} Só com celular</button></div>
+      </div>
+      <div class="card" style="padding:8px 12px"><div id="lista-pr">${this.linhasPR()}</div></div>`;
+  },
+  filtradosPR() {
+    const busca = semAcento(this.f.pbusca || '');
+    return (this.pros || []).filter(p => (this.f.pcid === 'todas' || p.cidade === this.f.pcid)
+      && (this.f.pet === 'todas' || p.etapa === this.f.pet) && (!this.f.pcel || p.celular)
+      && (!busca || semAcento(`${p.nome} ${p.endereco} ${p.telefone}`).includes(busca)))
+      .sort((a, b) => (b.avaliacoes || 0) - (a.avaliacoes || 0));
+  },
+  // mensagem para o envio à mão pelo WhatsApp (até o envio automático ficar pronto)
+  textoPR(p) {
+    return `Olá, tudo bem? Aqui é o Gustavo, do BSFlow. Vi a ${p.nome} no Google e queria te mostrar um sistema feito para ${p.tipo === 'barbearia' ? 'barbearias' : p.tipo === 'salao' ? 'salões' : 'estéticas'}: o cliente agenda sozinho pelo seu link, paga pelo app e recebe lembrete no WhatsApp. Dá para testar grátis por 14 dias em bsflow.app.br. Posso te mandar um vídeo de 2 minutos mostrando? Se preferir não receber mensagens, é só responder SAIR.`;
+  },
+  linhasPR() {
+    const lista = this.filtradosPR();
+    if (!lista.length) return UI.vazio('busca', this.pros?.length ? 'Ninguém neste filtro' : 'Nenhum contato ainda', this.pros?.length ? 'Mude o filtro ou a busca.' : 'Use "Buscar no Google Maps" acima.');
+    const LIM = 300;
+    const tel = t => t.length === 13 ? `(${t.slice(2, 4)}) ${t.slice(4, 9)}-${t.slice(9)}` : t.length === 12 ? `(${t.slice(2, 4)}) ${t.slice(4, 8)}-${t.slice(8)}` : '';
+    return lista.slice(0, LIM).map(p => `<div class="bb-linha pr-linha">
+        <div class="bb-nome"><div><b>${esc(p.nome)}</b><small>${PR_TIPOS[p.tipo]} · ${esc(p.cidade)}${p.nota ? ` · nota ${String(p.nota).replace('.', ',')} (${p.avaliacoes})` : ''}</small><small>${esc(p.endereco)}</small></div></div>
+        <div class="bb-col">${p.telefone ? `<b>${tel(p.telefone)}</b><small>${p.celular ? 'celular' : 'fixo'}</small>` : '<small>sem telefone</small>'}</div>
+        <div class="bb-col"><select class="entrada pr-etapa" data-etapa="${p.id}" aria-label="Etapa" ${p.etapa === 'descadastrado' ? 'disabled' : ''}>${Object.entries(PR_ETAPAS).map(([k, v]) => `<option value="${k}" ${p.etapa === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></div>
+        <div class="acoes">
+          ${p.celular && !['descadastrado', 'sem_interesse', 'cliente'].includes(p.etapa) ? `<a class="btn peq ok" data-a="pr-wa" data-id="${p.id}" target="_blank" rel="noopener" href="https://wa.me/${p.telefone}?text=${encodeURIComponent(this.textoPR(p))}" title="Abrir a conversa no WhatsApp com a mensagem pronta">${ic('mensagem')}<span>WhatsApp</span></a>` : ''}
+          ${p.maps_url ? `<a class="btn-icone" target="_blank" rel="noopener" href="${esc(p.maps_url)}" title="Ver no Google Maps">${ic('pin')}</a>` : ''}
+        </div></div>`).join('') + (lista.length > LIM ? `<p class="sub" style="padding:10px">Mostrando ${LIM} de ${lista.length}. Use os filtros ou baixe a planilha.</p>` : '');
+  },
+  async buscarPR(lista) {
+    const tot = { novos: 0, atualizados: 0, com_celular: 0 };
+    for (const [i, b] of lista.entries()) {
+      UI.toast(`Buscando ${PR_TIPOS[b.tipo].toLowerCase()} em ${b.cidade}${lista.length > 1 ? ` (${i + 1} de ${lista.length})` : ''}…`, 'info');
+      try {
+        const r = await Nuvem.funcao('prospeccao', { acao: 'buscar', ...b });
+        tot.novos += r.novos; tot.atualizados += r.atualizados; tot.com_celular += r.com_celular;
+      } catch (e) { UI.erro(e); if (!i) return; break; }
+    }
+    UI.toast(`${tot.novos} contatos novos e ${tot.atualizados} atualizados (${tot.com_celular} com celular).`, 'info');
+    this.pros = null; this.pintar();
+  },
+  async mudarEtapa(id, etapa) {
+    await Nuvem.funcao('prospeccao', { acao: 'etapa', id, etapa });
+    const p = (this.pros || []).find(x => x.id === id);
+    if (p) p.etapa = etapa;
+    this.pintar();
+  },
+  planilhaPR() {
+    const col = ['nome', 'tipo', 'cidade', 'uf', 'telefone', 'celular', 'etapa', 'nota', 'avaliacoes', 'endereco', 'site', 'maps_url', 'obs'];
+    const cel = v => { const s = String(v ?? ''); return /[;"\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const linhas = this.filtradosPR().map(p => col.map(c => c === 'tipo' ? PR_TIPOS[p.tipo] : c === 'etapa' ? PR_ETAPAS[p.etapa][0] : c === 'celular' ? (p.celular ? 'sim' : 'não') : cel(p[c])).join(';'));
+    UI.baixar(`prospeccao-${Datas.hoje()}.csv`, '﻿' + [col.join(';'), ...linhas].join('\r\n'), 'text/csv');
+  },
+
   verBB(id) {
     const b = Store.get('barbearias', id);
     if (!b) return;
@@ -395,6 +500,15 @@ const Admin = {
     if (el.tagName === 'A' && el.getAttribute('href') === '#') e.preventDefault();
     try {
       switch (a) {
+        case 'pr-buscar': return this.buscarPR([{ uf: el.dataset.uf, cidade: el.dataset.cidade, tipo: el.dataset.tipo }]);
+        case 'pr-buscar-cidade': return this.buscarPR(Object.keys(PR_TIPOS).map(tipo => ({ uf: el.dataset.uf, cidade: el.dataset.cidade, tipo })));
+        case 'pr-buscar-tudo': return this.buscarPR(PR_REGIOES.flatMap(r => r.cidades.flatMap(cidade => Object.keys(PR_TIPOS).map(tipo => ({ uf: r.uf, cidade, tipo })))));
+        case 'pr-atualizar': this.pros = null; return this.pintar();
+        case 'pr-cidade': this.f.pcid = el.dataset.v; return this.pintar();
+        case 'pr-etapa': this.f.pet = el.dataset.v; return this.pintar();
+        case 'pr-celular': this.f.pcel = !this.f.pcel; return this.pintar();
+        case 'pr-planilha': return this.planilhaPR();
+        case 'pr-wa': { const p = (this.pros || []).find(x => x.id === id); if (p?.etapa === 'novo') await this.mudarEtapa(id, 'enviado'); return; }
         case 'sair': this.entrar(false); location.hash = '#/admin'; Rotas.render(); return;
         case 'nova-bb': return this.formBB();
         case 'editar-bb': return this.formBB(id);
