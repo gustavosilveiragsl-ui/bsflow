@@ -359,7 +359,7 @@ const Admin = {
         <div class="topo-acoes"><button class="btn" data-a="pr-atualizar">${ic('atualizar')} Atualizar</button><button class="btn" data-a="pr-planilha">${ic('baixar')} Planilha</button></div></div>
       <div class="kpis">
         ${this.kpi('Achados', todos.length, `${conta(p => p.celular)} com celular`, 'busca')}
-        ${this.kpi('Mensagem enviada', conta(p => p.etapa !== 'novo'), '', 'mensagem')}
+        ${this.kpi('Mensagem enviada', conta(p => !['novo', 'cliente'].includes(p.etapa) || (p.etapa === 'cliente' && p.ultimo_envio)), '', 'mensagem')}
         ${this.kpi('Interessados', `<span class="tom-ok">${conta(p => p.etapa === 'interessado')}</span>`, `${conta(p => p.etapa === 'respondeu')} responderam`, 'estrela')}
         ${this.kpi('Viraram clientes', conta(p => p.etapa === 'teste' || p.etapa === 'cliente'), `${conta(p => p.etapa === 'teste')} em teste`, 'check')}
       </div>
