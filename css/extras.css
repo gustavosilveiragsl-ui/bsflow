@@ -237,3 +237,12 @@
   .pr-linha { grid-template-columns: 1fr 1fr; }
   .pr-linha .bb-nome { grid-column: 1 / -1; }
 }
+.fila-meta { display: grid; gap: 8px; margin-bottom: 14px; }
+.fila-meta > div:first-child { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.fila-meta small { color: var(--muted); font-size: 13px; }
+.fila-meta .progresso { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.fila-meta .progresso i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+.fila-card { display: grid; gap: 4px; padding: 14px 16px; border-radius: var(--r-sm); border: 1px solid var(--line-2); background: var(--surface-2); margin: 12px 0 14px; }
+.fila-card b { font-size: 17px; }
+.fila-card small { color: var(--muted); font-size: 13px; }
+#fila-pr .aviso-faixa { margin: 12px 0 0; }

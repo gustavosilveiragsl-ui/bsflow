@@ -356,7 +356,8 @@ const Admin = {
     const cidades = ['todas', ...PR_REGIOES.flatMap(r => r.cidades)];
     const etapas = ['todas', ...Object.keys(PR_ETAPAS)];
     return `<div class="topo"><div><h1>Prospecção</h1><p class="sub">Barbearias, salões e estéticas achados no Google Maps</p></div>
-        <div class="topo-acoes"><button class="btn" data-a="pr-atualizar">${ic('atualizar')} Atualizar</button><button class="btn" data-a="pr-planilha">${ic('baixar')} Planilha</button></div></div>
+        <div class="topo-acoes"><button class="btn" data-a="pr-atualizar">${ic('atualizar')} Atualizar</button><button class="btn" data-a="pr-planilha">${ic('baixar')} Planilha</button>
+          <button class="btn pri" data-a="pr-fila" title="Abre um contato por vez no WhatsApp, na ordem dos mais avaliados do filtro">${ic('mensagem')} Enviar em fila <span class="cont">${this.montarFilaPR().length}</span></button></div></div>
       <div class="kpis">
         ${this.kpi('Achados', todos.length, `${conta(p => p.celular)} com celular`, 'busca')}
         ${this.kpi('Mensagem enviada', conta(p => !['novo', 'cliente'].includes(p.etapa) || (p.etapa === 'cliente' && p.ultimo_envio)), '', 'mensagem')}
@@ -380,8 +381,79 @@ const Admin = {
       .sort((a, b) => (b.avaliacoes || 0) - (a.avaliacoes || 0));
   },
   // mensagem para o envio à mão pelo WhatsApp (até o envio automático ficar pronto)
+  // três saudações (escolhidas pelo contato, sempre a mesma para ele) para as mensagens não saírem idênticas
   textoPR(p) {
-    return `Olá, tudo bem? Aqui é o Gustavo, do BSFlow. Vi a ${p.nome} no Google e queria te mostrar um sistema feito para ${p.tipo === 'barbearia' ? 'barbearias' : p.tipo === 'salao' ? 'salões' : 'estéticas'}: o cliente agenda sozinho pelo seu link, paga pelo app e recebe lembrete no WhatsApp. Dá para testar grátis por 14 dias em bsflow.app.br. Posso te mandar um vídeo de 2 minutos mostrando? Se preferir não receber mensagens, é só responder SAIR.`;
+    const n = [...String(p.id)].reduce((s, c) => s + c.charCodeAt(0), 0) % 3;
+    const oi = ['Olá, tudo bem?', 'Oi, tudo certo por aí?', 'Olá! Tudo bem com vocês?'][n];
+    return `${oi} Aqui é o Gustavo, do BSFlow. Vi a ${p.nome} no Google e queria te mostrar um sistema feito para ${p.tipo === 'barbearia' ? 'barbearias' : p.tipo === 'salao' ? 'salões' : 'estéticas'}: o cliente agenda sozinho pelo seu link, paga pelo app e recebe lembrete no WhatsApp. Dá para testar grátis por 14 dias em bsflow.app.br. Posso te mandar um vídeo de 2 minutos mostrando? Se preferir não receber mensagens, é só responder SAIR.`;
+  },
+  /* ---------- envio em fila: abre um contato por vez no WhatsApp; você só aperta Enviar ---------- */
+  telPR(t) { return t.length === 13 ? `(${t.slice(2, 4)}) ${t.slice(4, 9)}-${t.slice(9)}` : t.length === 12 ? `(${t.slice(2, 4)}) ${t.slice(4, 8)}-${t.slice(8)}` : ''; },
+  enviadosHojePR() {
+    const hoje = Datas.hoje();
+    return (this.pros || []).filter(p => p.ultimo_envio && Datas.ymd(new Date(p.ultimo_envio)) === hoje).length;
+  },
+  // quem entra: do filtro atual, com celular, ainda "Novo", sem repetir telefone (mesmo dono com 2 lugares recebe 1 vez só)
+  montarFilaPR() {
+    const usados = new Set((this.pros || []).filter(p => p.etapa !== 'novo' && p.telefone).map(p => p.telefone));
+    const fila = [];
+    for (const p of this.filtradosPR()) {
+      if (!p.celular || p.etapa !== 'novo' || usados.has(p.telefone)) continue;
+      usados.add(p.telefone); fila.push(p);
+    }
+    return fila;
+  },
+  filaPR() {
+    const fila = this.montarFilaPR();
+    if (!fila.length) return UI.toast('Ninguém para mandar neste filtro: todos com celular já receberam ou não estão como "Novo".', 'info');
+    this._fila = { lista: fila, i: 0, aberto: false };
+    const m = UI.modal({ titulo: 'Enviar em fila', corpo: '<div id="fila-pr"></div>', rodape: '<div id="fila-acoes" class="acoes" style="width:100%;justify-content:space-between"></div>', fixo: true, aoFechar: () => { this._fila = null; this.pintar(); } });
+    this._filaModal = m;
+    m.el.addEventListener('click', e => this.cliqueFila(e).catch(UI.erro));
+    this.pintarFila();
+  },
+  pintarFila() {
+    const f = this._fila, corpo = $('#fila-pr'), rod = $('#fila-acoes');
+    if (!f || !corpo) return;
+    const META = 50, hoje = this.enviadosHojePR();
+    const p = f.lista[f.i];
+    const barra = `<div class="fila-meta"><div><b>Hoje: ${hoje} de ${META}</b><small>${Math.max(f.lista.length - f.i, 0)} na fila deste filtro</small></div><div class="progresso"><i style="width:${Math.min(hoje / META * 100, 100)}%"></i></div></div>`;
+    if (!p) {
+      corpo.innerHTML = barra + UI.vazio('check', 'Fila terminada', 'Todos deste filtro já receberam. Troque a cidade ou a etapa para continuar.');
+      rod.innerHTML = '<span></span><button class="btn pri" data-fechar>Fechar</button>';
+      return;
+    }
+    corpo.innerHTML = barra + (hoje >= META ? `<div class="aviso-faixa info">${ic('info')}<span>Meta de hoje atingida. Pode continuar, mas mandar muitas no mesmo dia pelo seu número aumenta a chance de o WhatsApp reclamar.</span></div>` : '')
+      + `<div class="fila-card">
+        <b>${esc(p.nome)}</b>
+        <small>${PR_TIPOS[p.tipo]} · ${esc(p.cidade)}${p.nota ? ` · nota ${Number(p.nota).toFixed(1).replace('.', ',')} (${p.avaliacoes} avaliações)` : ''}</small>
+        <small>${this.telPR(p.telefone)} · ${esc(p.endereco)}</small>
+      </div>
+      <label class="campo"><span>Mensagem (pode ajustar antes de abrir)</span><textarea id="fila-texto" rows="6">${esc(this.textoPR(p))}</textarea></label>
+      ${f.aberto ? `<div class="aviso-faixa ok">${ic('check')}<span>Conversa aberta no WhatsApp e marcada como enviada. Depois de apertar Enviar lá, clique em <b>Próximo</b>.</span></div>` : ''}`;
+    rod.innerHTML = f.aberto
+      ? `<button class="btn" data-f="desfazer">${ic('voltar')}<span>Não enviei</span></button><button class="btn pri" data-f="proximo">Próximo ${ic('direita')}</button>`
+      : `<div class="acoes"><button class="btn" data-f="pular">Pular</button><button class="btn" data-f="semwhats" title="O número não tem WhatsApp">Sem WhatsApp</button></div>
+         <button class="btn ok" data-f="abrir">${ic('mensagem')}<span>Abrir no WhatsApp</span></button>`;
+  },
+  async cliqueFila(e) {
+    const b = e.target.closest('[data-f]'), f = this._fila;
+    if (!b || !f) return;
+    const p = f.lista[f.i];
+    switch (b.dataset.f) {
+      case 'abrir': {
+        const texto = ($('#fila-texto')?.value || this.textoPR(p)).trim();
+        // abre já no clique (o navegador só deixa abrir janela no próprio clique) e grava depois
+        window.open(`https://wa.me/${p.telefone}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener');
+        f.aberto = true; this.pintarFila();
+        await this.mudarEtapa(p.id, 'enviado', { pintar: false });
+        p.ultimo_envio = new Date().toISOString();
+        return this.pintarFila();
+      }
+      case 'desfazer': await this.mudarEtapa(p.id, 'novo', { pintar: false }); p.ultimo_envio = null; f.aberto = false; return this.pintarFila();
+      case 'proximo': case 'pular': f.i++; f.aberto = false; return this.pintarFila();
+      case 'semwhats': await this.mudarEtapa(p.id, 'sem_interesse', { pintar: false, obs: 'Número sem WhatsApp' }); f.i++; return this.pintarFila();
+    }
   },
   linhasPR() {
     const lista = this.filtradosPR();
@@ -389,7 +461,7 @@ const Admin = {
     const LIM = 300;
     const tel = t => t.length === 13 ? `(${t.slice(2, 4)}) ${t.slice(4, 9)}-${t.slice(9)}` : t.length === 12 ? `(${t.slice(2, 4)}) ${t.slice(4, 8)}-${t.slice(8)}` : '';
     return lista.slice(0, LIM).map(p => `<div class="bb-linha pr-linha">
-        <div class="bb-nome"><div><b>${esc(p.nome)}</b><small>${PR_TIPOS[p.tipo]} · ${esc(p.cidade)}${p.nota ? ` · nota ${String(p.nota).replace('.', ',')} (${p.avaliacoes})` : ''}</small><small>${esc(p.endereco)}</small></div></div>
+        <div class="bb-nome"><div><b>${esc(p.nome)}</b><small>${PR_TIPOS[p.tipo]} · ${esc(p.cidade)}${p.nota ? ` · nota ${Number(p.nota).toFixed(1).replace('.', ',')} (${p.avaliacoes})` : ''}</small><small>${esc(p.endereco)}</small></div></div>
         <div class="bb-col">${p.telefone ? `<b>${tel(p.telefone)}</b><small>${p.celular ? 'celular' : 'fixo'}</small>` : '<small>sem telefone</small>'}</div>
         <div class="bb-col"><select class="entrada pr-etapa" data-etapa="${p.id}" aria-label="Etapa" ${p.etapa === 'descadastrado' ? 'disabled' : ''}>${Object.entries(PR_ETAPAS).map(([k, v]) => `<option value="${k}" ${p.etapa === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></div>
         <div class="acoes">
@@ -409,11 +481,11 @@ const Admin = {
     UI.toast(`${tot.novos} contatos novos e ${tot.atualizados} atualizados (${tot.com_celular} com celular).`, 'info');
     this.pros = null; this.pintar();
   },
-  async mudarEtapa(id, etapa) {
-    await Nuvem.funcao('prospeccao', { acao: 'etapa', id, etapa });
+  async mudarEtapa(id, etapa, { pintar = true, obs } = {}) {
+    await Nuvem.funcao('prospeccao', { acao: 'etapa', id, etapa, ...(obs !== undefined ? { obs } : {}) });
     const p = (this.pros || []).find(x => x.id === id);
-    if (p) p.etapa = etapa;
-    this.pintar();
+    if (p) { p.etapa = etapa; if (obs !== undefined) p.obs = obs; if (etapa === 'enviado') p.ultimo_envio = new Date().toISOString(); }
+    if (pintar) this.pintar();
   },
   planilhaPR() {
     const col = ['nome', 'tipo', 'cidade', 'uf', 'telefone', 'celular', 'etapa', 'nota', 'avaliacoes', 'endereco', 'site', 'maps_url', 'obs'];
@@ -508,6 +580,7 @@ const Admin = {
         case 'pr-etapa': this.f.pet = el.dataset.v; return this.pintar();
         case 'pr-celular': this.f.pcel = !this.f.pcel; return this.pintar();
         case 'pr-planilha': return this.planilhaPR();
+        case 'pr-fila': return this.filaPR();
         case 'pr-wa': { const p = (this.pros || []).find(x => x.id === id); if (p?.etapa === 'novo') await this.mudarEtapa(id, 'enviado'); return; }
         case 'sair': this.entrar(false); location.hash = '#/admin'; Rotas.render(); return;
         case 'nova-bb': return this.formBB();
