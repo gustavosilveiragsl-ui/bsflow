@@ -340,7 +340,7 @@ const Admin = {
       if (!this._carregandoPR) {
         this._carregandoPR = true;
         Nuvem.funcao('prospeccao', { acao: 'listar' })
-          .then(r => { this.pros = r.prospectos; }).catch(e => { this.pros = []; UI.erro(e); })
+          .then(r => { this.pros = r.prospectos; this.chips = r.chips || []; this.resps = r.respostas || []; }).catch(e => { this.pros = []; UI.erro(e); })
           .finally(() => { this._carregandoPR = false; if (this.aba === 'prospeccao') this.pintar(); });
       }
       return `<div class="topo"><div><h1>Prospecção</h1><p class="sub">Carregando…</p></div></div>`;
@@ -364,6 +364,8 @@ const Admin = {
         ${this.kpi('Interessados', `<span class="tom-ok">${conta(p => p.etapa === 'interessado')}</span>`, `${conta(p => p.etapa === 'respondeu')} responderam`, 'estrela')}
         ${this.kpi('Viraram clientes', conta(p => p.etapa === 'teste' || p.etapa === 'cliente'), `${conta(p => p.etapa === 'teste')} em teste`, 'check')}
       </div>
+      ${this.cardRespostasPR()}
+      ${this.cardChipsPR()}
       <div class="card"><div class="card-cab"><div><h3>Buscar no Google Maps</h3><p>Cada busca traz até 60 lugares. Buscar de novo só atualiza os dados; a etapa de cada um não muda.</p></div><button class="btn peq pri" data-a="pr-buscar-tudo">${ic('busca')}<span>Buscar as 6 cidades</span></button></div>${cidadeBtns}</div>
       <div class="barra-filtros">
         <label class="busca campo"><span class="sr">Buscar</span>${ic('busca')}<input id="busca-pr" type="search" placeholder="Buscar por nome, bairro ou telefone" value="${esc(this.f.pbusca || '')}"></label>
@@ -372,6 +374,111 @@ const Admin = {
           <button class="ficha ${this.f.pcel ? 'on' : ''}" data-a="pr-celular">${ic('telefone')} Só com celular</button></div>
       </div>
       <div class="card" style="padding:8px 12px"><div id="lista-pr">${this.linhasPR()}</div></div>`;
+  },
+  /* ---------- chips de WhatsApp (Evolution, por QR code) ---------- */
+  cardChipsPR() {
+    const chips = this.chips || [];
+    const tom = { conectado: 'ok', conectando: 'info', desconectado: 'ruim' };
+    const linhas = chips.map(c => `<div class="pr-cidade"><div><b>${esc(c.nome)}${c.regiao ? ` · contatos de ${c.regiao}` : ''}</b>
+        <small>${c.numero ? this.telPR(c.numero.startsWith('55') ? c.numero : '55' + c.numero) : 'número aparece depois de conectar'} · ${c.envios_hoje || 0} enviadas hoje</small></div>
+        <div class="acoes">${UI.badge(cap(c.estado), tom[c.estado] || 'neutro')}
+          ${c.estado !== 'conectado' ? `<button class="btn peq pri" data-a="pr-chip-qr" data-id="${c.id}">${ic('telefone')}<span>Conectar</span></button>` : ''}
+          <button class="btn-icone" data-a="pr-chip-remover" data-id="${c.id}" title="Desligar e remover este chip">${ic('lixo')}</button></div></div>`).join('');
+    return `<div class="card"><div class="card-cab"><div><h3>Chips de WhatsApp</h3>
+        <p>Os números que mandam as mensagens. Conectados, o sistema lê as respostas sozinho e a fila manda pelo chip da região do contato.</p></div>
+        <button class="btn peq pri" data-a="pr-chip-novo">${ic('mais')}<span>Conectar um chip</span></button></div>
+      ${linhas || `<p class="sub" style="padding:6px 0">Nenhum chip ainda. Sem chip, a fila abre o WhatsApp do aparelho e você responde por lá.</p>`}</div>`;
+  },
+  // chip certo para o contato: o da região dele; se não houver, um sem região; se não, qualquer conectado
+  chipPara(p) {
+    const on = (this.chips || []).filter(c => c.estado === 'conectado');
+    return on.find(c => c.regiao === p.uf) || on.find(c => !c.regiao) || on[0] || null;
+  },
+  chipNovo() {
+    const m = UI.modal({ titulo: 'Conectar um chip', corpo: `<form id="f-chip" class="grade-form">
+        <label class="campo inteiro"><span>Nome</span><input name="nome" required maxlength="40" placeholder="Ex.: Chip RJ (22)" autofocus></label>
+        <label class="campo inteiro"><span>Para os contatos de</span><select name="regiao"><option value="">Qualquer região</option><option value="SP">São Paulo (Embu, Taboão, Itapecerica)</option><option value="RJ">Rio de Janeiro (Rio das Ostras, Macaé, Cabo Frio)</option></select>
+          <small>A fila usa este chip para os contatos da região escolhida. Ex.: o DDD 22 para o RJ e o DDD 11 para SP.</small></label></form>`,
+      rodape: `<button class="btn" data-fechar>Cancelar</button><button class="btn pri" type="submit" form="f-chip">Gerar QR code</button>` });
+    m.el.querySelector('#f-chip').onsubmit = async e => {
+      e.preventDefault();
+      const dados = UI.form(e.target);
+      const bt = m.el.querySelector('[type="submit"]');
+      if (bt.disabled) return;
+      bt.disabled = true; bt.textContent = 'Gerando o QR code…'; // a Evolution leva alguns segundos
+      try {
+        const r = await Nuvem.funcao('prospeccao', { acao: 'chip_criar', nome: dados.nome, regiao: dados.regiao }).finally(() => { bt.disabled = false; bt.textContent = 'Gerar QR code'; });
+        m.fechar();
+        this.chips = [...(this.chips || []), { ...r.chip, envios_hoje: 0 }];
+        this.mostrarQR(r.chip, r.qr);
+      } catch (err) { UI.erro(err); }
+    };
+  },
+  async chipQR(id) {
+    try {
+      const r = await Nuvem.funcao('prospeccao', { acao: 'chip_qr', id });
+      if (r.chip.estado === 'conectado') { UI.toast('Este chip já está conectado.', 'info'); return this.recarregarPR(); }
+      this.mostrarQR(r.chip, r.qr);
+    } catch (e) { UI.erro(e); }
+  },
+  // QR code + passo a passo; confere a cada 4 s se o celular já leu
+  mostrarQR(chip, qr) {
+    const m = UI.modal({ titulo: `Conectar ${chip.nome}`, fixo: true, corpo: `<div class="pr-qr">
+        ${qr ? `<img src="${qr.startsWith('data:') ? qr : 'data:image/png;base64,' + qr}" alt="QR code para conectar o WhatsApp">` : '<p class="sub">Gerando o QR code… clique em "Novo QR code" se não aparecer.</p>'}
+        <ol><li>No celular com o chip, abra o <b>WhatsApp</b> (ou WhatsApp Business).</li>
+          <li>Toque em <b>⋮ (Android) ou Configurações (iPhone) → Dispositivos conectados → Conectar dispositivo</b>.</li>
+          <li>Aponte a câmera para este QR code.</li></ol>
+        <p class="sub" id="qr-estado">Esperando a leitura…</p></div>`,
+      rodape: `<button class="btn" data-a2="novo-qr">${ic('atualizar')}<span>Novo QR code</span></button><button class="btn" data-fechar>Fechar</button>`,
+      aoFechar: () => { clearInterval(t); this.recarregarPR(); } });
+    const t = setInterval(async () => {
+      const r = await Nuvem.funcao('prospeccao', { acao: 'chip_estado', id: chip.id }).catch(() => null);
+      if (r?.chip?.estado === 'conectado') {
+        clearInterval(t);
+        UI.toast(`${chip.nome} conectado${r.chip.numero ? ' (' + this.telPR(r.chip.numero) + ')' : ''}. As respostas já serão lidas.`, 'ok');
+        m.fechar();
+      }
+    }, 4000);
+    m.el.addEventListener('click', async e => {
+      if (!e.target.closest('[data-a2="novo-qr"]')) return;
+      const r = await Nuvem.funcao('prospeccao', { acao: 'chip_qr', id: chip.id }).catch(UI.erro);
+      const img = m.el.querySelector('.pr-qr img'), novo = r?.qr ? (r.qr.startsWith('data:') ? r.qr : 'data:image/png;base64,' + r.qr) : '';
+      if (novo && img) img.src = novo; else if (novo) m.el.querySelector('.pr-qr').insertAdjacentHTML('afterbegin', `<img src="${novo}" alt="QR code">`);
+    });
+  },
+  async chipRemover(id) {
+    const c = (this.chips || []).find(x => x.id === id);
+    if (!await UI.confirmar(`Desligar e remover "${c?.nome || 'este chip'}"? O WhatsApp do celular continua funcionando; só sai do BSFlow.`, { titulo: 'Remover chip', ok: 'Remover', perigo: true })) return;
+    try { await Nuvem.funcao('prospeccao', { acao: 'chip_remover', id }); UI.toast('Chip removido.', 'info'); this.recarregarPR(); } catch (e) { UI.erro(e); }
+  },
+  recarregarPR() { this.pros = null; if (this.aba === 'prospeccao') this.pintar(); },
+
+  /* ---------- respostas lidas pelo chip ---------- */
+  cardRespostasPR() {
+    const novas = (this.resps || []).filter(r => !r.de_mim && !r.lida);
+    if (!novas.length) return '';
+    const ordem = { interessado: 0, duvida: 1, sem_interesse: 2, descadastrado: 3 };
+    const rotulo = { interessado: ['Interessado', 'ok'], duvida: ['Para você ver', 'info'], sem_interesse: ['Sem interesse', 'neutro'], descadastrado: ['Pediu para sair', 'ruim'] };
+    const porP = new Map();
+    for (const r of novas) { if (!porP.has(r.prospecto_id)) porP.set(r.prospecto_id, []); porP.get(r.prospecto_id).push(r); }
+    const grupos = [...porP.entries()].map(([pid, rs]) => ({ p: (this.pros || []).find(x => x.id === pid), rs: rs.sort((a, b) => a.recebida_em.localeCompare(b.recebida_em)) }))
+      .filter(g => g.p).sort((a, b) => (ordem[a.rs.at(-1).classe] ?? 9) - (ordem[b.rs.at(-1).classe] ?? 9));
+    const quantos = grupos.filter(g => g.rs.at(-1).classe === 'interessado').length;
+    return `<div class="card pr-respostas"><div class="card-cab"><div><h3>Respostas novas · ${grupos.length}</h3>
+        <p>${quantos ? `<b class="tom-ok">${quantos} ${quantos === 1 ? 'interessado' : 'interessados'}</b> · ` : ''}separadas sozinhas pelo texto. Confira e ajuste a etapa se precisar.</p></div></div>
+      ${grupos.map(({ p, rs }) => { const ult = rs.at(-1), [rot, tom] = rotulo[ult.classe] || ['Respondeu', 'info'];
+        return `<div class="pr-resp"><div class="pr-resp-cab"><div><b>${esc(p.nome)}</b><small>${PR_TIPOS[p.tipo]} · ${esc(p.cidade)} · ${this.telPR(p.telefone)}</small></div>${UI.badge(rot, tom)}</div>
+          ${rs.slice(-3).map(r => `<p class="pr-resp-txt">"${esc(r.texto || '(sem texto)')}" <small>${new Date(r.recebida_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</small></p>`).join('')}
+          <div class="acoes"><select class="entrada pr-etapa" data-etapa="${p.id}" aria-label="Etapa" ${p.etapa === 'descadastrado' ? 'disabled' : ''}>${Object.entries(PR_ETAPAS).map(([k, v]) => `<option value="${k}" ${p.etapa === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select>
+            <a class="btn peq ok" target="_blank" rel="noopener" href="https://wa.me/${p.telefone}">${ic('mensagem')}<span>Responder</span></a>
+            <button class="btn peq" data-a="pr-lida" data-id="${p.id}">${ic('check')}<span>Lida</span></button></div></div>`; }).join('')}</div>`;
+  },
+  async marcarLidaPR(id) {
+    try {
+      await Nuvem.funcao('prospeccao', { acao: 'lida', id });
+      for (const r of this.resps || []) if (r.prospecto_id === id) r.lida = true;
+      this.pintar();
+    } catch (e) { UI.erro(e); }
   },
   filtradosPR() {
     const busca = semAcento(this.f.pbusca || '');
@@ -385,7 +492,12 @@ const Admin = {
   textoPR(p) {
     const n = [...String(p.id)].reduce((s, c) => s + c.charCodeAt(0), 0) % 3;
     const oi = ['Olá, tudo bem?', 'Oi, tudo certo por aí?', 'Olá! Tudo bem com vocês?'][n];
-    return `${oi} Aqui é o Gustavo, do BSFlow. Vi a ${p.nome} no Google e queria te mostrar um sistema feito para ${p.tipo === 'barbearia' ? 'barbearias' : p.tipo === 'salao' ? 'salões' : 'estéticas'}: o cliente agenda sozinho pelo seu link, paga pelo app e recebe lembrete no WhatsApp. Dá para testar grátis por 14 dias em bsflow.app.br. Posso te mandar um vídeo de 2 minutos mostrando? Se preferir não receber mensagens, é só responder SAIR.`;
+    return `${oi} Aqui é o Gustavo, do BSFlow. Vi a ${p.nome} no Google e queria te mostrar um sistema feito para ${p.tipo === 'barbearia' ? 'barbearias' : p.tipo === 'salao' ? 'salões' : 'estéticas'}: o cliente agenda sozinho pelo seu link, paga pelo app e recebe lembrete no WhatsApp. Dá para testar grátis por 14 dias em bsflow.app.br.
+
+Responda só com o número:
+1 - Quero conhecer (te mando um vídeo de 2 minutos)
+2 - Agora não
+3 - Não quero receber mensagens`;
   },
   /* ---------- envio em fila: abre um contato por vez no WhatsApp; você só aperta Enviar ---------- */
   telPR(t) { return t.length === 13 ? `(${t.slice(2, 4)}) ${t.slice(4, 9)}-${t.slice(9)}` : t.length === 12 ? `(${t.slice(2, 4)}) ${t.slice(4, 8)}-${t.slice(8)}` : ''; },
@@ -407,7 +519,7 @@ const Admin = {
     const fila = this.montarFilaPR();
     if (!fila.length) return UI.toast('Ninguém para mandar neste filtro: todos com celular já receberam ou não estão como "Novo".', 'info');
     this._fila = { lista: fila, i: 0, aberto: false };
-    const m = UI.modal({ titulo: 'Enviar em fila', corpo: '<div id="fila-pr"></div>', rodape: '<div id="fila-acoes" class="acoes" style="width:100%;justify-content:space-between"></div>', fixo: true, aoFechar: () => { this._fila = null; this.pintar(); } });
+    const m = UI.modal({ titulo: 'Enviar em fila', corpo: '<div id="fila-pr"></div>', rodape: '<div id="fila-acoes" class="acoes" style="width:100%;justify-content:space-between"></div>', fixo: true, aoFechar: () => { clearTimeout(this._filaTimer); this._fila = null; this.pintar(); } });
     this._filaModal = m;
     m.el.addEventListener('click', e => this.cliqueFila(e).catch(UI.erro));
     this.pintarFila();
@@ -417,7 +529,9 @@ const Admin = {
     if (!f || !corpo) return;
     const META = 50, hoje = this.enviadosHojePR();
     const p = f.lista[f.i];
-    const barra = `<div class="fila-meta"><div><b>Hoje: ${hoje} de ${META}</b><small>${Math.max(f.lista.length - f.i, 0)} na fila deste filtro</small></div><div class="progresso"><i style="width:${Math.min(hoje / META * 100, 100)}%"></i></div></div>`;
+    const chip = p ? this.chipPara(p) : null;
+    const espera = chip?.ultimo_envio ? Math.max(0, 40 - Math.floor((Date.now() - new Date(chip.ultimo_envio).getTime()) / 1000)) : 0;
+    const barra = `<div class="fila-meta"><div><b>Hoje: ${hoje} de ${META}</b><small>${chip ? `${esc(chip.nome)}: ${chip.envios_hoje || 0} hoje · ` : ''}${Math.max(f.lista.length - f.i, 0)} na fila deste filtro</small></div><div class="progresso"><i style="width:${Math.min(hoje / META * 100, 100)}%"></i></div></div>`;
     if (!p) {
       corpo.innerHTML = barra + UI.vazio('check', 'Fila terminada', 'Todos deste filtro já receberam. Troque a cidade ou a etapa para continuar.');
       rod.innerHTML = '<span></span><button class="btn pri" data-fechar>Fechar</button>';
@@ -434,7 +548,18 @@ const Admin = {
     rod.innerHTML = f.aberto
       ? `<button class="btn" data-f="desfazer">${ic('voltar')}<span>Não enviei</span></button><button class="btn pri" data-f="proximo">Próximo ${ic('direita')}</button>`
       : `<div class="acoes"><button class="btn" data-f="pular">Pular</button><button class="btn" data-f="semwhats" title="O número não tem WhatsApp">Sem WhatsApp</button></div>
-         <button class="btn ok" data-f="abrir">${ic('mensagem')}<span>Abrir no WhatsApp</span></button>`;
+         <div class="acoes">${chip ? `<button class="btn" data-f="abrir" title="Abre o WhatsApp deste aparelho em vez do chip">${ic('externo')}<span>Abrir no WhatsApp</span></button>
+           <button class="btn ok" data-f="chip" ${espera > 0 ? 'disabled' : ''}>${ic('enviar')}<span>${espera > 0 ? `Aguarde ${espera} s` : `Enviar pelo ${esc(chip.nome)}`}</span></button>`
+           : `<button class="btn ok" data-f="abrir">${ic('mensagem')}<span>Abrir no WhatsApp</span></button>`}</div>`;
+    // contagem regressiva do intervalo entre mensagens do mesmo chip (o servidor também segura)
+    clearTimeout(this._filaTimer);
+    if (chip && espera > 0 && !f.aberto) this._filaTimer = setTimeout(() => this.pintarFilaBotoes(), 1000);
+  },
+  // repinta só os botões (sem apagar o texto que você está editando)
+  pintarFilaBotoes() {
+    const txt = $('#fila-texto')?.value;
+    this.pintarFila();
+    if (txt !== undefined && $('#fila-texto')) $('#fila-texto').value = txt;
   },
   async cliqueFila(e) {
     const b = e.target.closest('[data-f]'), f = this._fila;
@@ -448,6 +573,24 @@ const Admin = {
         f.aberto = true; this.pintarFila();
         await this.mudarEtapa(p.id, 'enviado', { pintar: false });
         p.ultimo_envio = new Date().toISOString();
+        return this.pintarFila();
+      }
+      case 'chip': {
+        const chip = this.chipPara(p);
+        if (!chip) return;
+        const texto = ($('#fila-texto')?.value || this.textoPR(p)).trim();
+        b.disabled = true;
+        try {
+          const r = await Nuvem.funcao('prospeccao', { acao: 'chip_enviar', chip_id: chip.id, id: p.id, texto });
+          const agora = new Date().toISOString();
+          Object.assign(p, { etapa: p.etapa === 'novo' ? 'enviado' : p.etapa, ultimo_envio: agora, chip_id: chip.id });
+          Object.assign(chip, { ultimo_envio: agora, envios_hoje: r.enviados_hoje });
+          UI.toast(`Enviada para ${p.nome} pelo ${chip.nome}.`, 'ok');
+          f.i++; f.aberto = false;
+        } catch (err) {
+          UI.erro(err);
+          if (/Espere (\d+)/.test(err.message)) chip.ultimo_envio = new Date(Date.now() - (40 - Number(RegExp.$1)) * 1000).toISOString();
+        }
         return this.pintarFila();
       }
       case 'desfazer': await this.mudarEtapa(p.id, 'novo', { pintar: false }); p.ultimo_envio = null; f.aberto = false; return this.pintarFila();
@@ -581,6 +724,10 @@ const Admin = {
         case 'pr-celular': this.f.pcel = !this.f.pcel; return this.pintar();
         case 'pr-planilha': return this.planilhaPR();
         case 'pr-fila': return this.filaPR();
+        case 'pr-chip-novo': return this.chipNovo();
+        case 'pr-chip-qr': return this.chipQR(id);
+        case 'pr-chip-remover': return this.chipRemover(id);
+        case 'pr-lida': return this.marcarLidaPR(id);
         case 'pr-wa': { const p = (this.pros || []).find(x => x.id === id); if (p?.etapa === 'novo') await this.mudarEtapa(id, 'enviado'); return; }
         case 'sair': this.entrar(false); location.hash = '#/admin'; Rotas.render(); return;
         case 'nova-bb': return this.formBB();
