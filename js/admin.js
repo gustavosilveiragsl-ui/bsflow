@@ -520,7 +520,7 @@ const Admin = {
     const novas = (this.resps || []).filter(r => !r.de_mim && !r.lida);
     if (!novas.length) return '';
     const ordem = { interessado: 0, duvida: 1, sem_interesse: 2, descadastrado: 3 };
-    const rotulo = { interessado: ['Interessado', 'ok'], duvida: ['Para você ver', 'info'], sem_interesse: ['Sem interesse', 'neutro'], descadastrado: ['Pediu para sair', 'ruim'] };
+    const rotulo = { interessado: ['Interessado', 'ok'], duvida: ['Para você ver', 'info'], sem_interesse: ['Sem interesse', 'neutro'], descadastrado: ['Pediu para sair', 'ruim'], automatica: ['Resposta automática', 'neutro'] };
     const porP = new Map();
     for (const r of novas) { if (!porP.has(r.prospecto_id)) porP.set(r.prospecto_id, []); porP.get(r.prospecto_id).push(r); }
     const grupos = [...porP.entries()].map(([pid, rs]) => ({ p: (this.pros || []).find(x => x.id === pid), rs: rs.sort((a, b) => a.recebida_em.localeCompare(b.recebida_em)) }))
