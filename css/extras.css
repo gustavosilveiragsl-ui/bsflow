@@ -257,3 +257,8 @@
 .pr-resp-txt { margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--surface-2); font-size: 14px; }
 .pr-resp-txt small { color: var(--muted); font-size: 11.5px; margin-left: 6px; }
 .pr-resp .pr-etapa { width: auto; }
+
+/* prospecção: editor da mensagem */
+.pr-opcoes { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); font: inherit; font-size: 13.5px; white-space: pre-wrap; color: var(--text); }
+.pr-previa { padding: 12px 14px; border-radius: 12px; background: rgba(37, 211, 102, .1); border: 1px solid rgba(37, 211, 102, .35); white-space: pre-wrap; font-size: 14px; line-height: 1.45; }
+.pr-previa img { display: block; width: 100%; max-width: 260px; border-radius: 8px; margin-bottom: 10px; }

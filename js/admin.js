@@ -9,6 +9,17 @@ const PR_REGIOES = [
   { uf: 'RJ', cidades: ['Rio das Ostras', 'Macaé', 'Cabo Frio'] }
 ];
 const PR_TIPOS = { barbearia: 'Barbearias', salao: 'Salões', estetica: 'Estéticas' };
+// mensagem padrão da prospecção (o admin pode trocar na tela Prospecção → Mensagem)
+const PR_MSG_PADRAO = [
+  'Olá, tudo bem? Aqui é o Gustavo, do BSFlow. Vi a {nome} no Google e queria te mostrar um sistema feito para {tipo}: o cliente agenda sozinho pelo seu link, paga pelo app e recebe lembrete no WhatsApp. Dá para testar grátis por 14 dias em bsflow.app.br.',
+  'Oi, tudo certo por aí? Aqui é o Gustavo, do BSFlow. Vi a {nome} no Google e queria te mostrar um sistema feito para {tipo}: o cliente agenda sozinho pelo seu link, paga pelo app e recebe lembrete no WhatsApp. Dá para testar grátis por 14 dias em bsflow.app.br.',
+  'Olá! Tudo bem com vocês? Aqui é o Gustavo, do BSFlow. Vi a {nome} no Google e queria te mostrar um sistema feito para {tipo}: o cliente agenda sozinho pelo seu link, paga pelo app e recebe lembrete no WhatsApp. Dá para testar grátis por 14 dias em bsflow.app.br.'
+];
+// respostas prontas: a leitura automática (prospeccao-webhook/classificar.ts) entende 1, 2 e 3
+const PR_MSG_OPCOES = 'Responda só com o número:\n1 - Quero conhecer (te mando um vídeo de 2 minutos)\n2 - Agora não\n3 - Não quero receber mensagens';
+// imagem que vai junto (o texto vira a legenda); arte em marketing/imagem-prospeccao
+const PR_MSG_IMAGEM = 'img/prospeccao.jpg';
+const PR_MSG_VARS = [['saudacao', 'Bom dia, Boa tarde ou Boa noite, pela hora do envio'], ['nome', 'Nome do estabelecimento'], ['tipo', 'barbearias, salões ou estéticas'], ['cidade', 'Cidade do estabelecimento']];
 const PR_ETAPAS = {
   novo: ['Novo', 'neutro'], enviado: ['Mensagem enviada', 'info'], respondeu: ['Respondeu', 'info'], interessado: ['Interessado', 'ok'],
   teste: ['Em teste', 'ok'], cliente: ['Cliente', 'ok'], sem_interesse: ['Sem interesse', 'neutro'], descadastrado: ['Não quer receber', 'ruim']
@@ -312,7 +323,7 @@ const Admin = {
           <label class="campo inteiro"><span>Lembrete (antes de vencer)</span><textarea name="msg_lembrete" rows="3">${esc(c.msg_lembrete)}</textarea></label>
           <label class="campo inteiro"><span>Cobrança (depois de vencer)</span><textarea name="msg_atraso" rows="4">${esc(c.msg_atraso)}</textarea></label>
         </div></div>
-        ${this.oficial() ? `<div class="card"><div class="card-cab"><div><h3>E-mails</h3><p>Enviados pelo Resend, em nome de avisos@bsflow.app.br.</p></div></div><div class="grade-form">
+        ${this.oficial() ? `${this.cardAdmins()}<div class="card"><div class="card-cab"><div><h3>E-mails</h3><p>Enviados pelo Resend, em nome de avisos@bsflow.app.br.</p></div></div><div class="grade-form">
           <label class="campo"><span>E-mail para avisos</span><input type="email" name="email_avisos" value="${esc(c.email_avisos || '')}" placeholder="voce@gmail.com"><small>Recebe um aviso a cada cliente novo. Em branco, sem aviso. O cliente novo sempre recebe as boas-vindas.</small></label>
         </div>
           <p class="muted" style="margin:10px 0">A chave do Resend fica nos segredos do Supabase (RESEND_API_KEY), nunca aqui na tela.</p>
@@ -330,6 +341,56 @@ const Admin = {
             <button type="button" class="btn perigo-txt" data-a="restaurar">${ic('atualizar')} Restaurar dados de demonstração</button></div></div>`}
         <div class="salvar-barra"><button class="btn pri grande">${ic('check')} Salvar ajustes</button></div>
       </form>`;
+  },
+
+  /* ---------- administradores da plataforma (servidor: bsflow-admin) ---------- */
+  cardAdmins() {
+    if (!this.admins && !this._carregandoAdm) {
+      this._carregandoAdm = true;
+      Nuvem.funcao('bsflow-admin', { acao: 'admins_listar' })
+        .then(r => { this.admins = r.admins || []; }).catch(e => { this.admins = []; UI.erro(e); })
+        .finally(() => { this._carregandoAdm = false; if (this.aba === 'ajustes') this.pintarAdmins(); });
+    }
+    return `<div class="card"><div class="card-cab"><div><h3>Administradores</h3><p>Quem entra nesta administração. Todos podem tudo: clientes, cobranças, prospecção e chips.</p></div>
+        <button type="button" class="btn peq pri" data-a="adm-novo">${ic('mais')}<span>Adicionar</span></button></div>
+      <div id="lista-admins">${this.linhasAdmins()}</div></div>`;
+  },
+  linhasAdmins() {
+    if (!this.admins) return '<p class="sub" style="padding:6px 0">Carregando…</p>';
+    return this.admins.map(a => `<div class="pr-cidade"><div><b>${esc(a.nome || a.email)}${a.voce ? ' (você)' : ''}</b>
+        <small>${esc(a.email)} · ${a.ultimo_acesso ? `último acesso ${Datas.br(Datas.ymd(new Date(a.ultimo_acesso)))}` : 'ainda não entrou'}</small></div>
+        <div class="acoes">${!a.voce && this.admins.length > 1 ? `<button type="button" class="btn-icone" data-a="adm-remover" data-id="${a.id}" title="Tirar o acesso de administrador">${ic('lixo')}</button>` : ''}</div></div>`).join('');
+  },
+  pintarAdmins() { const el = $('#lista-admins'); if (el) el.innerHTML = this.linhasAdmins(); },
+  adminNovo() {
+    const m = UI.modal({ titulo: 'Adicionar administrador', corpo: `<form id="f-adm" class="grade-form">
+        <label class="campo inteiro"><span>Nome</span><input name="nome" required maxlength="60" autofocus></label>
+        <label class="campo inteiro"><span>E-mail</span><input type="email" name="email" required autocomplete="off"></label>
+        <label class="campo inteiro"><span>Senha</span><input type="password" name="senha" autocomplete="new-password" minlength="8">
+          <small>Só para quem ainda não tem login no BSFlow (pelo menos 8 caracteres). Se o e-mail já tiver login, deixe em branco: a senha dele continua a mesma.</small></label>
+        <p class="muted inteiro" style="margin:0">Um e-mail que já é dono ou profissional de um estabelecimento não pode ser administrador: use outro e-mail.</p></form>`,
+      rodape: `<button class="btn" data-fechar>Cancelar</button><button class="btn pri" type="submit" form="f-adm">Adicionar</button>` });
+    m.el.querySelector('#f-adm').onsubmit = async e => {
+      e.preventDefault();
+      const d = UI.form(e.target), bt = m.el.querySelector('[type="submit"]');
+      if (bt.disabled) return;
+      bt.disabled = true;
+      try {
+        const r = await Nuvem.funcao('bsflow-admin', { acao: 'admin_adicionar', nome: d.nome, email: d.email, senha: d.senha });
+        m.fechar();
+        this.admins = r.admins; this.pintarAdmins();
+        UI.toast(r.criado ? `${d.nome} adicionado. Mande o e-mail e a senha para ele entrar em bsflow.app.br/#/admin.` : `${d.nome} adicionado. Ele entra com o login que já tinha.`);
+      } catch (err) { UI.erro(err); } finally { bt.disabled = false; }
+    };
+  },
+  async adminRemover(id) {
+    const a = (this.admins || []).find(x => x.id === id);
+    if (!await UI.confirmar(`<b>${esc(a?.nome || a?.email || '')}</b> perde o acesso à administração na hora. O login dele é apagado.`, { titulo: 'Tirar administrador', ok: 'Tirar o acesso', perigo: true })) return;
+    try {
+      const r = await Nuvem.funcao('bsflow-admin', { acao: 'admin_remover', id });
+      this.admins = r.admins; this.pintarAdmins();
+      UI.toast('Acesso de administrador retirado.');
+    } catch (e) { UI.erro(e); }
   },
 
   /* ---------------- ficha da barbearia ---------------- */
@@ -357,6 +418,7 @@ const Admin = {
     const etapas = ['todas', ...Object.keys(PR_ETAPAS)];
     return `<div class="topo"><div><h1>Prospecção</h1><p class="sub">Barbearias, salões e estéticas achados no Google Maps</p></div>
         <div class="topo-acoes"><button class="btn" data-a="pr-atualizar">${ic('atualizar')} Atualizar</button><button class="btn" data-a="pr-planilha">${ic('baixar')} Planilha</button>
+          <button class="btn" data-a="pr-mensagem" title="Escolher e personalizar a mensagem enviada aos contatos">${ic('lapis')} Mensagem${this.msgPR().propria ? '' : ' (padrão)'}</button>
           <button class="btn pri" data-a="pr-fila" title="Abre um contato por vez no WhatsApp, na ordem dos mais avaliados do filtro">${ic('mensagem')} Enviar em fila <span class="cont">${this.montarFilaPR().length}</span></button></div></div>
       <div class="kpis">
         ${this.kpi('Achados', todos.length, `${conta(p => p.celular)} com celular`, 'busca')}
@@ -487,17 +549,90 @@ const Admin = {
       && (!busca || semAcento(`${p.nome} ${p.endereco} ${p.telefone}`).includes(busca)))
       .sort((a, b) => (b.avaliacoes || 0) - (a.avaliacoes || 0));
   },
-  // mensagem para o envio à mão pelo WhatsApp (até o envio automático ficar pronto)
-  // três saudações (escolhidas pelo contato, sempre a mesma para ele) para as mensagens não saírem idênticas
-  textoPR(p) {
-    const n = [...String(p.id)].reduce((s, c) => s + c.charCodeAt(0), 0) % 3;
-    const oi = ['Olá, tudo bem?', 'Oi, tudo certo por aí?', 'Olá! Tudo bem com vocês?'][n];
-    return `${oi} Aqui é o Gustavo, do BSFlow. Vi a ${p.nome} no Google e queria te mostrar um sistema feito para ${p.tipo === 'barbearia' ? 'barbearias' : p.tipo === 'salao' ? 'salões' : 'estéticas'}: o cliente agenda sozinho pelo seu link, paga pelo app e recebe lembrete no WhatsApp. Dá para testar grátis por 14 dias em bsflow.app.br.
-
-Responda só com o número:
-1 - Quero conhecer (te mando um vídeo de 2 minutos)
-2 - Agora não
-3 - Não quero receber mensagens`;
+  // mensagem da prospecção: até 3 versões (Ajustes da tela Prospecção → Mensagem); cada contato recebe
+  // sempre a mesma versão, para as mensagens não saírem idênticas. Variáveis: {saudacao} {nome} {tipo} {cidade}
+  msgPR() {
+    const c = Store.db.config.prosp_mensagem || {};
+    const versoes = (Array.isArray(c.versoes) ? c.versoes : []).map(v => String(v || '').trim()).filter(Boolean);
+    return { versoes: versoes.length ? versoes : PR_MSG_PADRAO, opcoes: c.opcoes !== false, imagem: c.imagem !== false, propria: versoes.length > 0 };
+  },
+  preencherPR(modelo, p) {
+    const h = new Date().getHours();
+    const vars = {
+      saudacao: h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite',
+      nome: p.nome || '', cidade: p.cidade || '',
+      tipo: p.tipo === 'barbearia' ? 'barbearias' : p.tipo === 'salao' ? 'salões' : 'estéticas'
+    };
+    return modelo.replace(/\{(saudacao|saudação|nome|tipo|cidade)\}/gi, (_, k) => vars[semAcento(k.toLowerCase())]);
+  },
+  textoPR(p, msg = this.msgPR()) {
+    const n = [...String(p.id)].reduce((s, c) => s + c.charCodeAt(0), 0) % msg.versoes.length;
+    return this.preencherPR(msg.versoes[n], p).trim() + (msg.opcoes ? '\n\n' + PR_MSG_OPCOES : '');
+  },
+  // editor da mensagem
+  mensagemPR() {
+    const msg = this.msgPR();
+    const v = i => esc(msg.versoes[i] || '');
+    const exemplo = this.montarFilaPR()[0] || (this.pros || [])[0] || { id: 'x', nome: 'Barbearia do João', tipo: 'barbearia', cidade: 'Cabo Frio' };
+    const m = UI.modal({ titulo: 'Mensagem da prospecção', fixo: true, corpo: `<form id="f-msg-pr" class="pilha">
+        <p class="muted" style="margin:0">Escreva até 3 versões. Cada contato recebe sempre a mesma versão, e o sistema alterna entre elas para as mensagens não saírem todas iguais (isso ajuda a evitar bloqueio do WhatsApp).</p>
+        <p class="muted" style="margin:0">Clique para colocar no texto: ${PR_MSG_VARS.map(([k, d]) => `<button type="button" class="ficha" data-var="${k}" title="${esc(d)}">{${k}}</button>`).join(' ')}</p>
+        ${[0, 1, 2].map(i => `<label class="campo"><span>Versão ${i + 1}${i ? ' (opcional)' : ''}</span><textarea name="v${i}" rows="5" maxlength="850" ${i ? '' : 'required'}>${v(i)}</textarea></label>`).join('')}
+        <label class="chave"><input type="checkbox" name="imagem" ${msg.imagem ? 'checked' : ''}><i></i>Mandar junto a imagem do BSFlow (o texto vai como legenda da foto)</label>
+        <small class="muted">A imagem vai quando você envia pelo chip. Pelo botão "Abrir no WhatsApp" do aparelho vai só o texto.</small>
+        <label class="chave"><input type="checkbox" name="opcoes" ${msg.opcoes ? 'checked' : ''}><i></i>Terminar com as respostas prontas (1, 2 e 3)</label>
+        <pre class="pr-opcoes">${esc(PR_MSG_OPCOES)}</pre>
+        <small class="muted">Com as respostas prontas, a leitura automática acerta quase sempre. Sem elas, o sistema ainda entende frases como "quero", "quanto custa" ou "não tenho interesse", mas mais respostas vão cair em "Para você ver".</small>
+        <div class="campo"><span>Como fica (exemplo: ${esc(exemplo.nome)})</span><div id="msg-pr-previa" class="pr-previa"></div></div>
+        <div id="msg-pr-aviso"></div>
+      </form>`,
+      rodape: `<button class="btn fantasma" data-padrao>${ic('atualizar')}<span>Voltar ao padrão</span></button><span style="flex:1"></span><button class="btn" data-fechar>Cancelar</button><button class="btn pri" type="submit" form="f-msg-pr">${ic('check')}<span>Salvar mensagem</span></button>` });
+    const f = m.el.querySelector('#f-msg-pr');
+    let campo = f.v0; // último campo de texto clicado (onde entra a variável)
+    const ler = () => ({ versoes: [f.v0.value, f.v1.value, f.v2.value].map(s => s.trim()).filter(Boolean), opcoes: f.opcoes.checked, imagem: f.imagem.checked });
+    const previa = () => {
+      const d = ler(), el = $('#msg-pr-previa', m.el);
+      el.textContent = d.versoes.length ? this.textoPR(exemplo, d) : 'Escreva pelo menos a versão 1.';
+      if (d.imagem) el.insertAdjacentHTML('afterbegin', `<img src="${PR_MSG_IMAGEM}" alt="Imagem do BSFlow">`);
+      const erradas = [...new Set(d.versoes.join(' ').match(/\{[^}]*\}/g) || [])].filter(x => !/^\{(saudacao|saudação|nome|tipo|cidade)\}$/i.test(x));
+      const avisos = [];
+      if (erradas.length) avisos.push(`${erradas.map(esc).join(', ')} não ${erradas.length > 1 ? 'são variáveis' : 'é variável'} do sistema e vai sair do jeito que está escrito.`);
+      if (!d.opcoes && !/\b(sair|parar)\b/i.test(semAcento(d.versoes.join(' ')))) avisos.push('Sem as respostas prontas, coloque no texto como a pessoa pede para não receber mais (ex.: "responda SAIR"). Isso diminui denúncias.');
+      $('#msg-pr-aviso', m.el).innerHTML = avisos.map(a => `<div class="aviso-faixa info">${ic('info')}<span>${a}</span></div>`).join('');
+    };
+    f.addEventListener('focusin', e => { if (e.target.tagName === 'TEXTAREA') campo = e.target; });
+    f.addEventListener('input', previa);
+    f.addEventListener('change', previa);
+    f.addEventListener('click', e => {
+      const b = e.target.closest('[data-var]');
+      if (!b) return;
+      const t = `{${b.dataset.var}}`, ini = campo.selectionStart ?? campo.value.length, fim = campo.selectionEnd ?? ini;
+      campo.value = campo.value.slice(0, ini) + t + campo.value.slice(fim);
+      campo.focus(); campo.selectionStart = campo.selectionEnd = ini + t.length;
+      previa();
+    });
+    m.el.querySelector('[data-padrao]').onclick = () => {
+      [f.v0.value, f.v1.value, f.v2.value] = [...PR_MSG_PADRAO, '', '', ''];
+      f.opcoes.checked = true; f.imagem.checked = true; previa();
+    };
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const d = ler();
+      if (!d.versoes.length) return UI.toast('Escreva pelo menos a versão 1.', 'erro');
+      // igual ao padrão: guarda vazio, assim melhorias futuras na mensagem padrão chegam sozinhas
+      const igual = d.opcoes && d.imagem && d.versoes.length === PR_MSG_PADRAO.length && d.versoes.every((x, i) => x === PR_MSG_PADRAO[i]);
+      try {
+        // grava direto (não depende da lista de colunas do nuvem.js, que pode estar em cache antigo logo depois de publicar)
+        const valor = igual ? {} : d;
+        const { error } = await Nuvem.sb.from('config').update({ prosp_mensagem: valor }).eq('id', 1);
+        if (error) throw Nuvem.erro(error);
+        Store.db.config.prosp_mensagem = valor;
+        m.fechar();
+        UI.toast(igual ? 'Mensagem padrão em uso.' : 'Mensagem salva. A fila já usa o texto novo.');
+        this.pintar();
+      } catch (err) { UI.erro(err); }
+    };
+    previa();
   },
   /* ---------- envio em fila: abre um contato por vez no WhatsApp; você só aperta Enviar ---------- */
   telPR(t) { return t.length === 13 ? `(${t.slice(2, 4)}) ${t.slice(4, 9)}-${t.slice(9)}` : t.length === 12 ? `(${t.slice(2, 4)}) ${t.slice(4, 8)}-${t.slice(8)}` : ''; },
@@ -543,7 +678,7 @@ Responda só com o número:
         <small>${PR_TIPOS[p.tipo]} · ${esc(p.cidade)}${p.nota ? ` · nota ${Number(p.nota).toFixed(1).replace('.', ',')} (${p.avaliacoes} avaliações)` : ''}</small>
         <small>${this.telPR(p.telefone)} · ${esc(p.endereco)}</small>
       </div>
-      <label class="campo"><span>Mensagem (pode ajustar antes de abrir)</span><textarea id="fila-texto" rows="6">${esc(this.textoPR(p))}</textarea></label>
+      <label class="campo"><span>Mensagem (pode ajustar antes de abrir)${chip && this.msgPR().imagem ? ' · vai com a imagem do BSFlow' : ''}</span><textarea id="fila-texto" rows="8">${esc(this.textoPR(p))}</textarea></label>
       ${f.aberto ? `<div class="aviso-faixa ok">${ic('check')}<span>Conversa aberta no WhatsApp e marcada como enviada. Depois de apertar Enviar lá, clique em <b>Próximo</b>.</span></div>` : ''}`;
     rod.innerHTML = f.aberto
       ? `<button class="btn" data-f="desfazer">${ic('voltar')}<span>Não enviei</span></button><button class="btn pri" data-f="proximo">Próximo ${ic('direita')}</button>`
@@ -581,7 +716,7 @@ Responda só com o número:
         const texto = ($('#fila-texto')?.value || this.textoPR(p)).trim();
         b.disabled = true;
         try {
-          const r = await Nuvem.funcao('prospeccao', { acao: 'chip_enviar', chip_id: chip.id, id: p.id, texto });
+          const r = await Nuvem.funcao('prospeccao', { acao: 'chip_enviar', chip_id: chip.id, id: p.id, texto, imagem: this.msgPR().imagem });
           const agora = new Date().toISOString();
           Object.assign(p, { etapa: p.etapa === 'novo' ? 'enviado' : p.etapa, ultimo_envio: agora, chip_id: chip.id });
           Object.assign(chip, { ultimo_envio: agora, envios_hoje: r.enviados_hoje });
@@ -724,6 +859,9 @@ Responda só com o número:
         case 'pr-celular': this.f.pcel = !this.f.pcel; return this.pintar();
         case 'pr-planilha': return this.planilhaPR();
         case 'pr-fila': return this.filaPR();
+        case 'pr-mensagem': return this.mensagemPR();
+        case 'adm-novo': return this.adminNovo();
+        case 'adm-remover': return this.adminRemover(id);
         case 'pr-chip-novo': return this.chipNovo();
         case 'pr-chip-qr': return this.chipQR(id);
         case 'pr-chip-remover': return this.chipRemover(id);
